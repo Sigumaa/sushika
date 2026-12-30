@@ -1,6 +1,27 @@
 # 寿司か？を392バイトで判定する
 
-[配布版](sushi392.py) は寿司250枚のうち206枚、ほかの料理250枚のうち214枚に正解した。合計420/500枚（84.0%）。目標の396バイト以内を達成し、85%まであと5枚。使い方は [README](README.md#392バイト版を試す) を参照。
+[配布版](sushi392.py) は寿司250枚のうち206枚、ほかの料理250枚のうち214枚に正解した。合計420/500枚（84.0%）。目標の396バイト以内を達成し、85%まであと5枚。
+
+## 392バイト版を試す
+
+リポジトリのルートで実行する。サンプルは順に「寿司」「寿司じゃない」「寿司じゃない」と判定する。
+
+```sh
+uv run --locked python - <<'PY'
+import runpy
+from pathlib import Path
+import torch
+from compact.sushi_cnn import read
+
+for name in ("Sushi_edokyo.jpg", "Ramen_fuku.jpg", "sashimi.jpg"):
+    rgb = torch.from_numpy(read(Path("samples") / name, 192))
+    x = rgb[None].permute(0, 3, 1, 2).float() / 255 * 4 - 2
+    p = runpy.run_path("sushi392.py", init_globals={"X": x})["p"]
+    print(name, "寿司" if p.item() else "寿司じゃない")
+PY
+```
+
+392バイトに含むのは重みと推論コード。画像の読み込み・縮小・テンソル化とPyTorch本体は含めない。評価画像は学習から除外し、同じ500枚を複数候補の比較に使用した。
 
 ## どこを削ったか
 
