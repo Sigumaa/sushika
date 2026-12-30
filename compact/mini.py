@@ -52,8 +52,9 @@ def encode(
         weight, weight.round().clamp(-4, 4)
     ):
         raise ValueError("畳み込みには−4〜4の整数270個を指定してください")
-    lo, hi = (weight.flatten().long().cpu() + 4).chunk(2)
-    codes = lo + hi * 9
+    # 前半を上位桁にすると、配布版の重みにはバックスラッシュが現れない。
+    hi, lo = (weight.flatten().long().cpu() + 4).chunk(2)
+    codes = hi * 9 + lo
     codes[codes < 35] += 81
     packed = literal(bytes(codes.tolist()))
     if "\\" not in packed:
@@ -61,13 +62,12 @@ def encode(
     # 有効畳み込みで辺も縮む。対応する入力サイズでは最初の4層だけ半分になる。
     limit = size // 16
     source = f"""from torch import*
-X=cat([X,X.mT])
-X=cat([X,X.flip(3)])
+X=cat([X:=cat([X,X.mT]),X.flip(3)])
 X-=X.mean((2,3),0<1)*.{center}
-W=Tensor([*{packed}])
-*W,k=(cat([W,W//9])%9-4).view(6,-1,1,3).split(6,1)
-for k in[k]+W*{repeats}:X=group_norm(max_pool2d(conv2d(X,k),1+(X.size(3)>{limit})),1).mT;X*=X.sigmoid()
-p=X[:,:{channels}].sum()>{cut}""".encode("ascii")
+W=X.new([*{packed}])
+*W,k=(cat([W//9,W])%9-4).view(6,-1,1,3).split(6,1)
+for k in[k]+W*{repeats}:X=group_norm(max_pool2d(conv2d(X,k),1+(X.size(3)>{limit})),1).mT;X*=sigmoid(X)
+p=sum(X[:,:{channels}])>{cut}""".encode("ascii")
     if len(source) > 396:
         raise ValueError(f"396バイトを超えました（{len(source)}バイト）")
     return source
