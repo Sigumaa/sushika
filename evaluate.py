@@ -51,6 +51,8 @@ def main():
 
         torch.set_num_threads(2)
         net, threshold = load(args.weights)
+        if net.size != size:
+            raise ValueError("PyTorchとONNXの入力サイズが異なります")
         pt = np.empty_like(z)
         for start in range(0, len(images), 64):
             x = torch.from_numpy(np.stack(images[start : start + 64]))

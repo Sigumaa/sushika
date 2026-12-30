@@ -40,7 +40,8 @@ def test_training(
     )
     y = np.array([1, 0, 0, 1, 0, 0, 0])
     fold = np.array(["fit", "fit", "hardfit", "dev", "dev", "harddev", "duplicate"])
-    x = np.random.default_rng(1).integers(256, size=(7, 64, 64, 3), dtype=np.uint8)
+    size, stride = (96, 1) if teacher == "reversed" else (64, 2)
+    x = np.random.default_rng(1).integers(256, size=(7, size, size, 3), dtype=np.uint8)
     dataset = tmp_path / "train.npz"
     np.savez(dataset, names=names, x=x, y=y, fold=fold)
     out = tmp_path / "model.pt"
@@ -62,6 +63,8 @@ def test_training(
             "compact/sushi_cnn.pt",
             "--seed",
             "804",
+            "--first-stride",
+            str(stride),
             "--steps",
             "2",
             "--out",
@@ -80,4 +83,5 @@ def test_training(
     model, threshold = load(out)
     initial, _ = load("compact/sushi_cnn.pt")
     assert np.isfinite(threshold)
-    assert not torch.equal(model.net[0].weight, initial.net[0].weight)
+    assert (model.size, model.first_stride) == (size, stride)
+    assert not torch.equal(next(model.parameters()), next(initial.parameters()))

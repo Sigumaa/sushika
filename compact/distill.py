@@ -55,6 +55,7 @@ def main() -> None:
         "teacher", nargs="?", type=Path, help="省略時は正解ラベルだけで学習"
     )
     cli.add_argument("--seed", type=int, default=803)
+    cli.add_argument("--first-stride", type=int, choices=(1, 2), default=2)
     cli.add_argument("--initial", type=Path, default=Path("sushi_cnn.pt"))
     cli.add_argument("--steps", type=int, default=2800)
     cli.add_argument("--out", type=Path, default=Path("student.pt"))
@@ -62,8 +63,8 @@ def main() -> None:
     args = cli.parse_args()
     print(args, flush=True)
     torch.set_num_threads(2)
-    model, _ = load(args.initial)
-    model = model.train().to(args.device, memory_format=torch.channels_last)
+    model, _ = load(args.initial, first_stride=args.first_stride)
+    model = model.train().to(args.device).to(memory_format=torch.channels_last)
     ema = copy.deepcopy(model).eval().requires_grad_(False)
     torch.manual_seed(args.seed)
     d = np.load(args.dataset)
@@ -147,7 +148,14 @@ def main() -> None:
             if key > best:
                 best = key
                 torch.save(
-                    dict(state=ema.state_dict(), step=step, seed=args.seed, **values),
+                    {
+                        "state": ema.state_dict(),
+                        "step": step,
+                        "seed": args.seed,
+                        "size": x.shape[-1],
+                        "first_stride": args.first_stride,
+                        **values,
+                    },
                     args.out,
                 )
             print(
