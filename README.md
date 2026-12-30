@@ -1,4 +1,35 @@
-# 寿司判定 v2
+# 寿司か？
+
+写真を1枚渡すと、寿司なら `True`、それ以外なら `False` を返す。🍣
+
+**[学習済みの重み込みで392バイトのPython](sushi392.py)**。Food-101の固定500枚で420枚正解（84.0%）。初代の396バイト版から4バイト削り、33枚多く正解した。目標の85%まであと5枚。
+
+[<img src="samples/sushi392.png" width="480" alt="握りを寿司と判定する例と、重みを含むPythonコード全文">](samples/sushi392.mp4)
+
+[握り・ラーメン・刺身の動画（15秒）](samples/sushi392.mp4) · [学習方法と評価結果](ROUND04.md)
+
+## 392バイト版を試す
+
+リポジトリのルートで実行する。サンプルは順に「寿司」「寿司じゃない」「寿司じゃない」と判定する。
+
+```sh
+uv run --locked python - <<'PY'
+import runpy
+from pathlib import Path
+import torch
+from compact.sushi_cnn import read
+
+for name in ("Sushi_edokyo.jpg", "Ramen_fuku.jpg", "sashimi.jpg"):
+    rgb = torch.from_numpy(read(Path("samples") / name, 192))
+    x = rgb[None].permute(0, 3, 1, 2).float() / 255 * 4 - 2
+    p = runpy.run_path("sushi392.py", init_globals={"X": x})["p"]
+    print(name, "寿司" if p.item() else "寿司じゃない")
+PY
+```
+
+392バイトに含むのは重みと推論コード。画像の読み込み・縮小・テンソル化とPyTorch本体は含めない。評価画像は学習から除外し、同じ500枚を複数候補の比較に使用した。
+
+## これまでの実験
 
 重みを共有する[974バイト版](sushi974.py)は固定500枚で435枚正解（87.0%）、[6,290バイト版](sushi6290.py)は450枚正解（90.0%）。[使い方と刺身を含む比較](ROUND03.md)に実験条件を記載した。
 
@@ -8,7 +39,7 @@
 
 **500枚のうち468枚を正しく判定しました（93.6%）。** 小さくする実験に使えるよう、初代396バイト版と中間の小型版も残しています。推論はすべて端末内で実行します。
 
-## 写真を判定する
+## 精度優先版で写真を判定する
 
 このディレクトリをカレントディレクトリにして実行します。最初のコマンドは Python 標準ライブラリだけでデモを組み立てます。生成される HTML をブラウザで開くと3モデルの答えを比較できます。配布済みのブラウザ版を使う場合はこの作業も不要です。
 
@@ -16,7 +47,7 @@
 python web/build.py
 ```
 
-Python で写真を判定する場合は uv が使えます。コマンドは初回に必要なライブラリを取得します。推論時の重みは ZIP に入っています。
+Python で写真を判定する場合は uv が使えます。コマンドは初回に必要なライブラリを取得します。精度優先版の重みは `sushi.onnx` に入っています。
 
 ```sh
 uv run judge.py samples/Sushi_edokyo.jpg samples/Ramen_fuku.jpg samples/sashimi.jpg
