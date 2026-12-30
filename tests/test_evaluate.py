@@ -6,6 +6,30 @@ import pytest
 import torch
 
 import evaluate
+import judge
+
+
+@pytest.mark.parametrize("model", ["sushi.onnx", "compact/student.onnx"])
+def test_judge_reads_onnx_size(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], model: str
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "judge.py",
+            "--model",
+            model,
+            "samples/Sushi_edokyo.jpg",
+            "samples/sashimi.jpg",
+            "missing.jpg",
+        ],
+    )
+    assert judge.main() == 1
+    output = capsys.readouterr().out.splitlines()
+    assert output[0].startswith("寿司　+")
+    assert output[1].startswith("寿司じゃない")
+    assert output[2].startswith("読み込めませんでした")
 
 
 @pytest.mark.parametrize("wrong_threshold", [False, True])
