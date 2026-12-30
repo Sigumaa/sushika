@@ -52,7 +52,7 @@ def validate(
     }
 
 
-def augment(x):
+def augment(x: torch.Tensor, *, resample: bool = True) -> torch.Tensor:
     if torch.rand(1) < 0.5:
         x = x.flip(3)
     if torch.rand(1) < 0.5:
@@ -67,8 +67,10 @@ def augment(x):
     s = angle.sin()
     a = torch.stack([c, -s, s, c], 1).reshape(n, 2, 2) * zoom[:, None, :]
     a = torch.cat([a, (torch.rand(n, 2, 1) - 0.5) * 0.30], 2)
-    grid = F.affine_grid(a.to(x.device), x.size(), align_corners=False)
-    x = F.grid_sample(x, grid, padding_mode="reflection", align_corners=False)
+    # 再補間を省く場合も乱数の消費を揃え、同じ写真・色変化で比較する。
+    if resample:
+        grid = F.affine_grid(a.to(x.device), list(x.shape), align_corners=False)
+        x = F.grid_sample(x, grid, padding_mode="reflection", align_corners=False)
     # 彩度、明るさ、色味を変える。
     gray = x.mean(1, True)
     x = x + (x - gray) * torch.randn(n, 1, 1, 1, device=x.device) * 0.14

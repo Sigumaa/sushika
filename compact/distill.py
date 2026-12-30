@@ -20,6 +20,9 @@ def main() -> None:
     )
     cli.add_argument("--seed", type=int, default=803)
     cli.add_argument("--first-stride", type=int, choices=(1, 2))
+    cli.add_argument(
+        "--keep-quarter", action="store_true", help="4バッチに1回は再補間を省く"
+    )
     cli.add_argument("--initial", type=Path, default=Path("sushi_cnn.pt"))
     cli.add_argument("--steps", type=int, default=2800)
     cli.add_argument("--out", type=Path, default=Path("student.pt"))
@@ -82,7 +85,8 @@ def main() -> None:
             neg[torch.randint(len(neg), (22,)).numpy()],
             sashimi[torch.randint(len(sashimi), (6,)).numpy()],
         ]
-        output = model(augment(x[idx]))
+        resample = not (args.keep_quarter and step % 4 == 0)
+        output = model(augment(x[idx], resample=resample))
         loss = F.binary_cross_entropy_with_logits(output, y[idx] * 0.98 + 0.01)
         if target is not None:
             soft_loss = F.binary_cross_entropy_with_logits(output / 1.6, target[idx])

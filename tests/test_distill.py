@@ -6,7 +6,20 @@ import numpy as np
 import pytest
 import torch
 from sushi_cnn import load
-from train_cnn import validate
+from train_cnn import augment, validate
+
+
+def test_skip_resampling_preserves_grid_and_random_sequence() -> None:
+    x = torch.zeros(2, 3, 32, 32)
+    x[:, :, 16, 16] = 1
+    torch.manual_seed(804)
+    interpolated = augment(x)
+    after = torch.rand(8)
+    torch.manual_seed(804)
+    original = augment(x, resample=False)
+    torch.testing.assert_close(torch.rand(8), after)
+    assert not torch.equal(interpolated, original)
+    assert (original > 0.5).sum() == 6
 
 
 def test_ties_have_half_credit_and_reachable_threshold() -> None:
