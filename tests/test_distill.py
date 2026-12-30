@@ -86,3 +86,21 @@ def test_training(
     assert np.isfinite(threshold)
     assert (model.size, model.first_stride) == (size, stride)
     assert not torch.equal(next(model.parameters()), next(initial.parameters()))
+    if stride == 1:
+        continued = tmp_path / "continued.pt"
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "distill.py",
+                str(dataset),
+                "--initial",
+                str(out),
+                "--steps",
+                "2",
+                "--out",
+                str(continued),
+            ],
+        )
+        distill.main()
+        assert load(continued)[0].first_stride == stride

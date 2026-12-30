@@ -19,7 +19,7 @@ def main() -> None:
         "teacher", nargs="?", type=Path, help="省略時は正解ラベルだけで学習"
     )
     cli.add_argument("--seed", type=int, default=803)
-    cli.add_argument("--first-stride", type=int, choices=(1, 2), default=2)
+    cli.add_argument("--first-stride", type=int, choices=(1, 2))
     cli.add_argument("--initial", type=Path, default=Path("sushi_cnn.pt"))
     cli.add_argument("--steps", type=int, default=2800)
     cli.add_argument("--out", type=Path, default=Path("student.pt"))
@@ -117,7 +117,7 @@ def main() -> None:
                         "step": step,
                         "seed": args.seed,
                         "size": x.shape[-1],
-                        "first_stride": args.first_stride,
+                        "first_stride": model.first_stride,
                         "width": model.width,
                         **values,
                     },
