@@ -12,10 +12,15 @@ DEFAULT = Path(__file__).with_name("sushi_cnn.pt")
 
 
 class SushiCNN(nn.Module):
-    """最初の畳み込みで縮小するかを選べる6層CNN。"""
+    """最初の縮小、幅、畳み込みの層数を指定する。"""
 
-    def __init__(self, size: int = 64, first_stride: int = 2, width: int = 1) -> None:
+    def __init__(
+        self, size: int = 64, first_stride: int = 2, width: int = 1, depth: int = 6
+    ) -> None:
         super().__init__()
+        if depth not in (6, 8):
+            raise ValueError("畳み込みの層数は6または8です")
+        self.depth = depth
         self.size = size
         self.first_stride = first_stride
         self.width = width
@@ -29,6 +34,8 @@ class SushiCNN(nn.Module):
             (mid, high, 1, True),
             (high, high, 1, False),
         ]
+        if depth == 8:
+            layers.extend([(high, high, 1, True), (high, high, 1, False)])
         for a, b, stride, pool in layers:
             modules.append(nn.Conv2d(a, b, 3, stride, 1, bias=False))
             if pool:
@@ -64,6 +71,7 @@ def load(
         ck.get("size", 64),
         first_stride or ck.get("first_stride", 2),
         ck.get("width", 1),
+        ck.get("depth", 6),
     )
     model.load_state_dict(ck["state"])
     return model.eval(), ck["threshold"]

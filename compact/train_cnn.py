@@ -83,6 +83,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("dataset")
     ap.add_argument("--width", type=int, choices=(1, 2), default=1)
+    ap.add_argument("--depth", type=int, choices=(6, 8), default=6)
     ap.add_argument("--seed", type=int, default=427)
     ap.add_argument("--steps", type=int, default=3600)
     ap.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
@@ -102,7 +103,7 @@ def main():
     val_x = x[dev]
     val_y = data["y"][dev].astype(bool)
     m = (
-        SushiCNN(size=x.shape[-1], width=args.width)
+        SushiCNN(size=x.shape[-1], width=args.width, depth=args.depth)
         .to(args.device)
         .to(memory_format=torch.channels_last)
     )
@@ -147,6 +148,7 @@ def main():
                         "seed": args.seed,
                         "size": m.size,
                         "width": m.width,
+                        "depth": m.depth,
                         **metrics,
                     },
                     args.out,

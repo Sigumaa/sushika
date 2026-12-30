@@ -9,7 +9,7 @@ import torch
 import train_cnn
 from compare_dev import assess
 from export_onnx import Wrapper
-from sushi_cnn import load, read, scores
+from sushi_cnn import SushiCNN, load, read, scores
 
 
 def test_prepare_192(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,8 +83,9 @@ def test_benchmark_reports_both_views(capsys: pytest.CaptureFixture[str]) -> Non
     assert output.count("BA 50.0000%") == 2
 
 
+@pytest.mark.parametrize("depth", [6, 8])
 def test_wide_base_and_distillation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int
 ) -> None:
     rng = np.random.default_rng(2)
     train = tmp_path / "train.npz"
@@ -102,7 +103,17 @@ def test_wide_base_and_distillation(
         ],
         fold=["fit", "fit", "hardfit", "dev", "dev", "harddev"],
     )
-    args = ["train_cnn.py", str(train), "--steps", "2", "--out", str(base), "--width"]
+    args = [
+        "train_cnn.py",
+        str(train),
+        "--steps",
+        "2",
+        "--out",
+        str(base),
+        "--depth",
+        str(depth),
+        "--width",
+    ]
     monkeypatch.setattr(sys, "argv", [*args, "3"])
     with pytest.raises(SystemExit):
         train_cnn.main()
@@ -126,5 +137,12 @@ def test_wide_base_and_distillation(
     for checkpoint in [base, out]:
         model, threshold = load(checkpoint)
         assert model.width == 2
+        assert model.depth == depth
+        assert sum(isinstance(m, torch.nn.Conv2d) for m in model.net) == depth
         assert next(model.parameters()).shape == (32, 3, 3, 3)
         assert np.isfinite(threshold)
+
+
+def test_unsupported_depth() -> None:
+    with pytest.raises(ValueError, match="層数"):
+        SushiCNN(depth=7)

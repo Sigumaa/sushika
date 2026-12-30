@@ -119,6 +119,7 @@ def main() -> None:
                         "size": x.shape[-1],
                         "first_stride": model.first_stride,
                         "width": model.width,
+                        "depth": model.depth,
                         **values,
                     },
                     args.out,
