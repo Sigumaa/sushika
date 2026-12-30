@@ -39,7 +39,7 @@ def test_ties_have_half_credit_and_reachable_threshold() -> None:
 
 
 @pytest.mark.parametrize(
-    "teacher", ["true", "reversed", "wrong_fold", "duplicate", "nan"]
+    "teacher", ["true", "reversed", "wrong_fold", "duplicate", "nan", "quantized"]
 )
 def test_training(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, teacher: str
@@ -85,6 +85,8 @@ def test_training(
             str(out),
         ]
     )
+    if teacher == "quantized":
+        args.extend(["--bits", "3"])
     monkeypatch.setattr(sys, "argv", args)
     if teacher in ("wrong_fold", "duplicate", "nan"):
         with pytest.raises(ValueError, match="教師"):
@@ -94,8 +96,14 @@ def test_training(
     distill.main()
     ck = torch.load(out, map_location="cpu", weights_only=True)
     assert (ck["seed"], ck["step"]) == (804, 2)
+    assert ck["bits"] == (3 if teacher == "quantized" else None)
     model, threshold = load(out)
     initial, _ = load("compact/sushi_cnn.pt")
+    if teacher == "quantized":
+        for weight in model.parameters():
+            if weight.ndim == 4:
+                for channel in weight:
+                    assert channel.unique().numel() <= 7
     assert np.isfinite(threshold)
     assert (model.size, model.first_stride) == (size, stride)
     assert not torch.equal(next(model.parameters()), next(initial.parameters()))

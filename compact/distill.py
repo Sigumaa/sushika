@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from golf import quantize
 from sushi_cnn import load, scores
 from torch.nn import functional as F
 from train_cnn import augment, validate
@@ -19,6 +20,9 @@ def main() -> None:
         "teacher", nargs="?", type=Path, help="省略時は正解ラベルだけで学習"
     )
     cli.add_argument("--seed", type=int, default=803)
+    cli.add_argument(
+        "--bits", type=int, choices=range(2, 9), help="量子化した畳み込みで追加学習"
+    )
     cli.add_argument("--first-stride", type=int, choices=(1, 2))
     cli.add_argument(
         "--keep-quarter", action="store_true", help="4バッチに1回は再補間を省く"
@@ -33,6 +37,14 @@ def main() -> None:
     model, _ = load(args.initial, first_stride=args.first_stride)
     model = model.train().to(args.device).to(memory_format=torch.channels_last)
     ema = copy.deepcopy(model).eval().requires_grad_(False)
+    # 更新対象は丸める前の重み。訓練中の量子化幅を初期値から固定する。
+    scales = {}
+    if args.bits:
+        limit = 2 ** (args.bits - 1) - 1
+        for name, param in model.named_parameters():
+            if param.ndim == 4:
+                _, scale = quantize(param.detach(), args.bits)
+                scales[name] = scale[:, None, None, None]
     torch.manual_seed(args.seed)
     d = np.load(args.dataset)
     x = torch.from_numpy(d["x"]).permute(0, 3, 1, 2).float() / 255
@@ -86,7 +98,17 @@ def main() -> None:
             sashimi[torch.randint(len(sashimi), (6,)).numpy()],
         ]
         resample = not (args.keep_quarter and step % 4 == 0)
-        output = model(augment(x[idx], resample=resample))
+        batch = augment(x[idx], resample=resample)
+        if scales:
+            rounded = {}
+            for name, weight in model.named_parameters():
+                if name in scales:
+                    scale = scales[name]
+                    q = (weight.detach() / scale).round().clamp(-limit, limit) * scale
+                    rounded[name] = weight + (q - weight).detach()
+            output = torch.func.functional_call(model, rounded, batch)
+        else:
+            output = model(batch)
         loss = F.binary_cross_entropy_with_logits(output, y[idx] * 0.98 + 0.01)
         if target is not None:
             soft_loss = F.binary_cross_entropy_with_logits(output / 1.6, target[idx])
@@ -105,7 +127,17 @@ def main() -> None:
         if step % 200 == 0 or step in (100, args.steps):
             if not torch.isfinite(loss):
                 raise ValueError("損失が非有限値です")
-            logits = torch.cat([scores(ema, b) for b in val.split(64)]).cpu().numpy()
+            # しきい値を求めた重みをそのまま保存し、読み込み時にも再現する。
+            candidate = ema
+            if scales:
+                candidate = copy.deepcopy(ema)
+                for name, param in candidate.named_parameters():
+                    if name in scales:
+                        codes, factor = quantize(param, args.bits)
+                        param.copy_(codes * factor[:, None, None, None])
+            logits = (
+                torch.cat([scores(candidate, b) for b in val.split(64)]).cpu().numpy()
+            )
             values = validate(logits[: len(dev_y)], dev_y, logits[len(dev_y) :])
             key = (
                 0.45 * values["auc"]
@@ -117,13 +149,14 @@ def main() -> None:
                 best = key
                 torch.save(
                     {
-                        "state": ema.state_dict(),
+                        "state": candidate.state_dict(),
                         "step": step,
                         "seed": args.seed,
                         "size": x.shape[-1],
                         "first_stride": model.first_stride,
                         "width": model.width,
                         "depth": model.depth,
+                        "bits": args.bits,
                         **values,
                     },
                     args.out,
