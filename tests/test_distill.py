@@ -39,7 +39,8 @@ def test_ties_have_half_credit_and_reachable_threshold() -> None:
 
 
 @pytest.mark.parametrize(
-    "teacher", ["true", "reversed", "wrong_fold", "duplicate", "nan", "quantized"]
+    "teacher",
+    ["true", "reversed", "wrong_fold", "duplicate", "nan", "quantized", "prune"],
 )
 def test_training(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, teacher: str
@@ -87,6 +88,8 @@ def test_training(
     )
     if teacher == "quantized":
         args.extend(["--bits", "3"])
+    if teacher == "prune":
+        args.extend(["--prune", "90"])
     monkeypatch.setattr(sys, "argv", args)
     if teacher in ("wrong_fold", "duplicate", "nan"):
         with pytest.raises(ValueError, match="教師"):
@@ -99,6 +102,10 @@ def test_training(
     assert ck["bits"] == (3 if teacher == "quantized" else None)
     model, threshold = load(out)
     initial, _ = load("compact/sushi_cnn.pt")
+    if teacher == "prune":
+        for weight in model.parameters():
+            if weight.ndim == 4 and weight.shape[1] != 3:
+                assert (weight == 0).sum() == round(weight.numel() * 0.9)
     if teacher == "quantized":
         for weight in model.parameters():
             if weight.ndim == 4:

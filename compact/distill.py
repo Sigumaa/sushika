@@ -21,6 +21,13 @@ def main() -> None:
     )
     cli.add_argument("--seed", type=int, default=803)
     cli.add_argument(
+        "--prune",
+        type=int,
+        choices=range(1, 100),
+        metavar="PERCENT",
+        help="第2層以降の畳み込み重みを指定割合まで段階的にゼロにする",
+    )
+    cli.add_argument(
         "--bits", type=int, choices=range(2, 9), help="量子化した畳み込みで追加学習"
     )
     cli.add_argument("--first-stride", type=int, choices=(1, 2))
@@ -91,6 +98,8 @@ def main() -> None:
     )
     start = time.monotonic()
     best = -1.0
+    masks = {}
+    prune_end = max(1, args.steps * 3 // 5) if args.prune else 0
     for step in range(1, args.steps + 1):
         idx = np.r_[
             pos[torch.randint(len(pos), (20,)).numpy()],
@@ -118,9 +127,23 @@ def main() -> None:
         opt.step()
         schedule.step()
         with torch.no_grad():
+            if args.prune:
+                if (step % 50 == 0 and step < prune_end) or step == prune_end:
+                    ratio = args.prune / 100 * (1 - (1 - step / prune_end) ** 3)
+                    for weight in model.parameters():
+                        if weight.ndim == 4 and weight.shape[1] != 3:
+                            k = max(1, round(weight.numel() * ratio))
+                            cutoff = weight.abs().flatten().kthvalue(k).values
+                            masks[weight] = weight.abs() <= cutoff
+                for weight, mask in masks.items():
+                    weight.masked_fill_(mask, 0)
             torch._foreach_lerp_(
                 list(ema.parameters()), list(model.parameters()), 0.018
             )
+            if masks:
+                for param, avg in zip(model.parameters(), ema.parameters()):
+                    if param in masks:
+                        avg.masked_fill_(masks[param], 0)
             for src, dst in zip(model.buffers(), ema.buffers()):
                 if src.is_floating_point():
                     dst.lerp_(src, 0.04)
@@ -145,7 +168,7 @@ def main() -> None:
                 + 0.20 * values["hard_auc"]
                 + 0.07 * values["hard_tnr"]
             )
-            if key > best:
+            if step >= prune_end and key > best:
                 best = key
                 torch.save(
                     {
@@ -157,6 +180,7 @@ def main() -> None:
                         "width": model.width,
                         "depth": model.depth,
                         "bits": args.bits,
+                        "prune": args.prune,
                         **values,
                     },
                     args.out,
