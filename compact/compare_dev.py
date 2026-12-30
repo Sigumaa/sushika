@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from distill import validate
 from sushi_cnn import load, scores
+from train_cnn import validate
 
 
 @torch.inference_mode()

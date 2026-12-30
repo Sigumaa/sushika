@@ -9,43 +9,7 @@ import numpy as np
 import torch
 from sushi_cnn import load, scores
 from torch.nn import functional as F
-from train_cnn import augment
-
-
-def validate(
-    s: np.ndarray, y: np.ndarray, other: np.ndarray, threshold: float | None = None
-) -> dict[str, float]:
-    if not np.isfinite(s).all() or not np.isfinite(other).all():
-        raise ValueError("検証スコアに非有限値があります")
-    if threshold is None:
-        levels = np.unique(s)
-        # 隣り合うfloat32の中点が上端に丸められても、同点群は分割しない。
-        mid = 0.5 * (levels[1:] + levels[:-1])
-        thresholds = (
-            np.where(mid < levels[1:], mid, levels[:-1]) if mid.size else levels
-        )
-    else:
-        thresholds = np.array([threshold], dtype=s.dtype)
-    pos, neg = s[y], s[~y]
-    tpr = (pos[:, None] > thresholds).mean(axis=0)
-    tnr = (neg[:, None] <= thresholds).mean(axis=0)
-    hard_tnr = (other[:, None] <= thresholds[None, :]).mean(axis=0)
-    accuracy = (tpr + tnr) / 2
-    objective = accuracy - 0.125 * np.abs(tpr - tnr) + 0.065 * (hard_tnr - tnr)
-    best = np.argmax(objective)
-    auc, hard_auc = [
-        (pos[:, None] > group).mean() + 0.5 * (pos[:, None] == group).mean()
-        for group in (neg, other)
-    ]
-    return {
-        "auc": float(auc),
-        "hard_auc": float(hard_auc),
-        "ba": float(accuracy[best]),
-        "tpr": float(tpr[best]),
-        "tnr": float(tnr[best]),
-        "hard_tnr": float(hard_tnr[best]),
-        "threshold": float(thresholds[best]),
-    }
+from train_cnn import augment, validate
 
 
 def main() -> None:
@@ -154,6 +118,7 @@ def main() -> None:
                         "seed": args.seed,
                         "size": x.shape[-1],
                         "first_stride": args.first_stride,
+                        "width": model.width,
                         **values,
                     },
                     args.out,

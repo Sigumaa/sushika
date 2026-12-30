@@ -6,22 +6,23 @@ import numpy as np
 import pytest
 import torch
 from sushi_cnn import load
+from train_cnn import validate
 
 
 def test_ties_have_half_credit_and_reachable_threshold() -> None:
     y = np.array([True, True, False, False])
     s = np.array([1, 1, 1, 0], dtype=np.float32)
     hard = np.array([1, 1], dtype=np.float32)
-    metrics = distill.validate(s, y, hard)
+    metrics = validate(s, y, hard)
     assert metrics["auc"] == 0.75
     assert metrics["hard_auc"] == 0.5
     assert metrics["ba"] == 0.75
-    assert metrics == distill.validate(s, y, hard, metrics["threshold"])
+    assert metrics == validate(s, y, hard, metrics["threshold"])
     s.fill(1)
-    assert distill.validate(s, y, hard)["ba"] == 0.5
+    assert validate(s, y, hard)["ba"] == 0.5
     s[0] = np.nan
     with pytest.raises(ValueError, match="非有限"):
-        distill.validate(s, y, hard)
+        validate(s, y, hard)
 
 
 @pytest.mark.parametrize(

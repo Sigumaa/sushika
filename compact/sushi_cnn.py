@@ -14,18 +14,20 @@ DEFAULT = Path(__file__).with_name("sushi_cnn.pt")
 class SushiCNN(nn.Module):
     """最初の畳み込みで縮小するかを選べる6層CNN。"""
 
-    def __init__(self, size: int = 64, first_stride: int = 2) -> None:
+    def __init__(self, size: int = 64, first_stride: int = 2, width: int = 1) -> None:
         super().__init__()
         self.size = size
         self.first_stride = first_stride
+        self.width = width
+        low, mid, high = 16 * width, 24 * width, 32 * width
         modules: list[nn.Module] = []
         layers = [
-            (3, 16, first_stride, False),
-            (16, 16, 1, True),
-            (16, 24, 1, True),
-            (24, 24, 1, False),
-            (24, 32, 1, True),
-            (32, 32, 1, False),
+            (3, low, first_stride, False),
+            (low, low, 1, True),
+            (low, mid, 1, True),
+            (mid, mid, 1, False),
+            (mid, high, 1, True),
+            (high, high, 1, False),
         ]
         for a, b, stride, pool in layers:
             modules.append(nn.Conv2d(a, b, 3, stride, 1, bias=False))
@@ -33,7 +35,12 @@ class SushiCNN(nn.Module):
                 modules.append(nn.MaxPool2d(2))
             modules.extend([nn.BatchNorm2d(b), nn.SiLU()])
         modules.extend(
-            [nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Dropout(0.15), nn.Linear(32, 1)]
+            [
+                nn.AdaptiveAvgPool2d(1),
+                nn.Flatten(),
+                nn.Dropout(0.15),
+                nn.Linear(high, 1),
+            ]
         )
         self.net = nn.Sequential(*modules)
 
@@ -53,7 +60,11 @@ def load(
 ) -> tuple[SushiCNN, float]:
     ck = torch.load(path, map_location="cpu", weights_only=True)
     # 配布版のチェックポイントは入力64、最初のstride 2で固定。
-    model = SushiCNN(ck.get("size", 64), first_stride or ck.get("first_stride", 2))
+    model = SushiCNN(
+        ck.get("size", 64),
+        first_stride or ck.get("first_stride", 2),
+        ck.get("width", 1),
+    )
     model.load_state_dict(ck["state"])
     return model.eval(), ck["threshold"]
 
