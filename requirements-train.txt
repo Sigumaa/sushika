@@ -1,0 +1,7 @@
+-r requirements.txt
+torch>=2.4
+torchvision>=0.19
+onnx>=1.16
+onnxscript>=0.3
+scikit-learn>=1.4
+threadpoolctl>=3.2
