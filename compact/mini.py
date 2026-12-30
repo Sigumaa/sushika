@@ -57,7 +57,7 @@ def encode(
     codes[codes < 35] += 81
     packed = literal(bytes(codes.tolist()))
     if "\\" not in packed:
-        packed = packed.replace('br"', 'b"')
+        packed = packed.replace('br"', 'b"', 1)
     # 有効畳み込みで辺も縮む。対応する入力サイズでは最初の4層だけ半分になる。
     limit = size // 16
     source = f"""from torch import*

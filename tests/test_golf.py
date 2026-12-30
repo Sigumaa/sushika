@@ -239,6 +239,14 @@ def test_mini_code(
         assert scope["p"].item() == (expected > cut)
 
 
+def test_mini_preserves_trailing_br() -> None:
+    packed = b"A" * 133 + b"br"
+    codes = torch.tensor(list(packed)) % 81
+    weight = (torch.cat((codes % 9, codes // 9)) - 4).view(6, 15, 1, 3).float()
+    source = mini.encode(weight, 1, 192, 4, 2, 6)
+    assert b'b"' + packed + b'"' in source
+
+
 def test_mini_rejects_bad_weights_and_size() -> None:
     weight = torch.zeros(6, 15, 1, 3)
     with pytest.raises(ValueError, match="整数"):
