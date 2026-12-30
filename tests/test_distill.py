@@ -1,0 +1,83 @@
+import sys
+from pathlib import Path
+
+import distill
+import numpy as np
+import pytest
+import torch
+from sushi_cnn import load
+
+
+def test_ties_have_half_credit_and_reachable_threshold() -> None:
+    y = np.array([True, True, False, False])
+    s = np.array([1, 1, 1, 0], dtype=np.float32)
+    hard = np.array([1, 1], dtype=np.float32)
+    metrics = distill.validate(s, y, hard)
+    assert metrics["auc"] == 0.75
+    assert metrics["hard_auc"] == 0.5
+    assert metrics["ba"] == 0.75
+    assert metrics == distill.validate(s, y, hard, metrics["threshold"])
+    s.fill(1)
+    assert distill.validate(s, y, hard)["ba"] == 0.5
+    s[0] = np.nan
+    with pytest.raises(ValueError, match="非有限"):
+        distill.validate(s, y, hard)
+
+
+@pytest.mark.parametrize(
+    "teacher", ["true", "reversed", "wrong_fold", "duplicate", "nan"]
+)
+def test_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, teacher: str
+) -> None:
+    names = np.array(
+        [
+            f"train/{c}/{i}.jpg"
+            for i, c in enumerate(
+                ["sushi", "rice", "sashimi", "sushi", "rice", "sashimi", "rice"]
+            )
+        ]
+    )
+    y = np.array([1, 0, 0, 1, 0, 0, 0])
+    fold = np.array(["fit", "fit", "hardfit", "dev", "dev", "harddev", "duplicate"])
+    x = np.random.default_rng(1).integers(256, size=(7, 64, 64, 3), dtype=np.uint8)
+    dataset = tmp_path / "train.npz"
+    np.savez(dataset, names=names, x=x, y=y, fold=fold)
+    out = tmp_path / "model.pt"
+    args = ["distill.py", str(dataset)]
+    if teacher != "true":
+        logits = 4.0 * y - 2
+        if teacher == "wrong_fold":
+            fold[0] = "dev"
+        if teacher == "duplicate":
+            names[1] = names[0]
+        if teacher == "nan":
+            logits[2] = np.nan
+        archive = tmp_path / "teacher.npz"
+        np.savez(archive, paths=names[::-1], fold=fold[::-1], logits=logits[::-1])
+        args.append(str(archive))
+    args.extend(
+        [
+            "--initial",
+            "compact/sushi_cnn.pt",
+            "--seed",
+            "804",
+            "--steps",
+            "2",
+            "--out",
+            str(out),
+        ]
+    )
+    monkeypatch.setattr(sys, "argv", args)
+    if teacher in ("wrong_fold", "duplicate", "nan"):
+        with pytest.raises(ValueError, match="教師"):
+            distill.main()
+        assert not out.exists()
+        return
+    distill.main()
+    ck = torch.load(out, map_location="cpu", weights_only=True)
+    assert (ck["seed"], ck["step"]) == (804, 2)
+    model, threshold = load(out)
+    initial, _ = load("compact/sushi_cnn.pt")
+    assert np.isfinite(threshold)
+    assert not torch.equal(model.net[0].weight, initial.net[0].weight)
