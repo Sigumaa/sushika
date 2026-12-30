@@ -14,7 +14,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("manifest", type=Path, help="プロジェクトの manifest.csv")
     ap.add_argument("root", type=Path, help="train/sushi/ 以下に写真があるディレクトリ")
-    ap.add_argument("--size", type=int, default=64, choices=(64, 96, 128))
+    ap.add_argument("--size", type=int, default=64, choices=(64, 96, 128, 192))
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
     with args.manifest.open(encoding="ascii", newline="") as f:

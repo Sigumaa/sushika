@@ -3,12 +3,46 @@ from pathlib import Path
 
 import distill
 import numpy as np
+import prepare_cnn
 import pytest
 import torch
 import train_cnn
 from compare_dev import assess
 from export_onnx import Wrapper
 from sushi_cnn import load, read, scores
+
+
+def test_prepare_192(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+
+    source = Path("samples/Sushi_edokyo.jpg")
+    photo = tmp_path / "train/sushi/sample.jpg"
+    photo.parent.mkdir(parents=True)
+    photo.write_bytes(source.read_bytes())
+    manifest = tmp_path / "manifest.csv"
+    digest = hashlib.sha256(photo.read_bytes()).hexdigest()
+    manifest.write_text(f"file,fold,sha256\ntrain/sushi/sample.jpg,fit,{digest}\n")
+    out = tmp_path / "dataset.npz"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prepare_cnn.py",
+            str(manifest),
+            str(tmp_path),
+            "--size",
+            "192",
+            "--out",
+            str(out),
+        ],
+    )
+    prepare_cnn.main()
+    with np.load(out) as d:
+        assert d["x"].shape == (1, 192, 192, 3)
+        np.testing.assert_array_equal(d["x"][0], read(source, 192))
+    photo.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="一致"):
+        prepare_cnn.main()
 
 
 def test_resolution_and_stride(tmp_path: Path) -> None:
