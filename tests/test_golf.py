@@ -2,6 +2,7 @@ import runpy
 import sys
 from pathlib import Path
 
+import mini
 import numpy as np
 import pytest
 import torch
@@ -194,7 +195,7 @@ def test_shared_freeze(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "length,size,detects_nigiri",
-    [(974, 224, False), (995, 160, True), (6290, 192, True)],
+    [(392, 192, True), (974, 224, False), (995, 160, True), (6290, 192, True)],
 )
 def test_shared_files(length: int, size: int, detects_nigiri: bool) -> None:
     torch.set_num_threads(2)
@@ -206,3 +207,43 @@ def test_shared_files(length: int, size: int, detects_nigiri: bool) -> None:
         x = image[None].permute(0, 3, 1, 2).float() / 255 * 4 - 2
         results.append(runpy.run_path(str(path), init_globals={"X": x})["p"].item())
     assert results == [detects_nigiri, False, False]
+
+
+@pytest.mark.parametrize(
+    "size,repeats,channels,center",
+    [(160, 4, 3, 8), (192, 4, 2, 6), (224, 3, 1, 7), (256, 4, 2, 7)],
+)
+def test_mini_code(
+    size: int, repeats: int, channels: int, center: int, tmp_path: Path
+) -> None:
+    torch.set_num_threads(2)
+    # 9進2桁が取りうる81通りをすべて含める。
+    codes = torch.arange(135) % 81
+    weight = (torch.cat((codes % 9, codes // 9)) - 4).view(6, 15, 1, 3).float()
+    x = torch.rand((3, 3, size, size), generator=torch.Generator().manual_seed(396))
+    reference = mini.scores(x, weight, repeats, channels, center / 10)
+    cut = round(float(np.median(reference)))
+    source = mini.encode(weight, cut, size, repeats, channels, center)
+    assert len(source) <= 396 and source.isascii()
+    file = tmp_path / "micro.py"
+    # 推論ループに入る前の k が初層の重み。
+    file.write_bytes(source.split(b"for k in")[0])
+    weights = runpy.run_path(str(file), init_globals={"X": x[:1].clone()})
+    decoded = torch.cat([*weights["W"], weights["k"]], 1)
+    torch.testing.assert_close(decoded, weight, atol=0, rtol=0)
+    file.write_bytes(source)
+    for rgb, expected in zip(x, reference, strict=True):
+        scope = runpy.run_path(str(file), init_globals={"X": rgb[None] * 4 - 2})
+        score = scope["X"][:, :channels].sum().item()
+        assert score == pytest.approx(float(expected), abs=0.005, rel=0.0001)
+        assert scope["p"].item() == (expected > cut)
+
+
+def test_mini_rejects_bad_weights_and_size() -> None:
+    weight = torch.zeros(6, 15, 1, 3)
+    with pytest.raises(ValueError, match="整数"):
+        mini.encode(weight + 0.5, 5, 192, 4, 2, 6)
+    with pytest.raises(ValueError, match="入力辺"):
+        mini.encode(weight, 5, 32, 4, 2, 6)
+    with pytest.raises(ValueError, match="396バイト"):
+        mini.encode(weight, 123456789, 192, 4, 2, 6)
