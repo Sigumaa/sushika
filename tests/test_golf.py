@@ -1,0 +1,63 @@
+import runpy
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+from golf import encode, quantize
+from sushi_cnn import SushiCNN, load, scores
+
+
+@pytest.mark.parametrize("depth,stride", [(6, 1), (8, 2)])
+def test_export_preserves_pooling_and_threshold(
+    depth: int, stride: int, tmp_path: Path
+) -> None:
+    torch.set_num_threads(2)
+    torch.manual_seed(11)
+    model = SushiCNN(first_stride=stride, depth=depth).eval()
+    with torch.no_grad():
+        for layer in model.net:
+            if isinstance(layer, torch.nn.Conv2d):
+                # 整数格子上の重みで量子化自体の誤差を除く。
+                layer.weight.copy_(torch.randint(-7, 8, layer.weight.shape) / 64)
+            if isinstance(layer, torch.nn.BatchNorm2d):
+                layer.weight[::2].neg_()
+        head = model.net[-1]
+        assert isinstance(head, torch.nn.Linear)
+        head.weight.fill_(0.125)
+        head.bias.zero_()
+    x = torch.rand(4, 3, 64, 64)
+    ref = scores(model, x) - 0.25
+    source = tmp_path / "sushi.py"
+    source.write_bytes(encode(model, 0.25, 4))
+    state = runpy.run_path(str(source))
+    s, p = state["sushi"](x)
+    torch.testing.assert_close(s, ref, rtol=0.001, atol=1e-4)
+    assert torch.equal(p, ref > 0)
+    torch.testing.assert_close(state["sushi"](x[0])[0], s[:1])
+
+
+def test_golf_includes_all_weights(tmp_path: Path) -> None:
+    model, cut = load("compact/student.pt")
+    src = encode(model, cut, 8)
+    assert (
+        len(encode(model, cut, 4))
+        < len(src)
+        < Path("compact/student.pt").stat().st_size
+    )
+    source = tmp_path / "sushi.py"
+    source.write_bytes(src)
+    scope = runpy.run_path(str(source))
+    x = torch.from_numpy(
+        np.random.default_rng(1).random((2, 3, 64, 64), dtype=np.float32)
+    )
+    result, _ = scope["sushi"](x)
+    torch.testing.assert_close(result, scores(model, x) - cut, atol=0.1, rtol=0.1)
+
+
+def test_zero_and_invalid_quantization() -> None:
+    w = torch.zeros(2, 3, 3, 3)
+    q, scale = quantize(w, 3)
+    assert not q.any() and scale.isfinite().all()
+    with pytest.raises(ValueError):
+        quantize(w, 9)
