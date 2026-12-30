@@ -32,12 +32,12 @@ def test_judge_reads_onnx_size(
     assert output[2].startswith("読み込めませんでした")
 
 
-@pytest.mark.parametrize("wrong_threshold", [False, True])
+@pytest.mark.parametrize("mode", ["small", "wrong_threshold", "golf"])
 def test_small_comparison(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    wrong_threshold: bool,
+    mode: str,
 ) -> None:
     root = evaluate.ROOT
     (tmp_path / "predictions.csv").write_text(
@@ -53,8 +53,20 @@ def test_small_comparison(
     for name in ("Sushi_edokyo.jpg", "Ramen_fuku.jpg"):
         shutil.copy(root / "samples" / name, tmp_path)
     monkeypatch.setattr(evaluate, "ROOT", tmp_path)
+    if mode == "golf":
+        monkeypatch.setattr(
+            sys, "argv", ["evaluate.py", "--golf", "--data", str(tmp_path)]
+        )
+        evaluate.main()
+        output = capsys.readouterr().out
+        assert "寿司  0/1" in output
+        assert "それ以外  1/1" in output
+        assert "追加の刺身  1/1" in output
+        assert "誤→正 1枚  正→誤 0枚" in output
+        return
+
     weights = root / "compact/student.pt"
-    if wrong_threshold:
+    if mode == "wrong_threshold":
         checkpoint = torch.load(weights, map_location="cpu", weights_only=True)
         checkpoint["threshold"] = 1000.0
         weights = tmp_path / "wrong.pt"
@@ -73,7 +85,7 @@ def test_small_comparison(
             str(weights),
         ],
     )
-    if wrong_threshold:
+    if mode == "wrong_threshold":
         with pytest.raises(SystemExit) as exc:
             evaluate.main()
         assert exc.value.code == 1
@@ -85,3 +97,15 @@ def test_small_comparison(
         assert "誤→正 2枚  正→誤 0枚" in output
         assert "正解率差 +100.0ポイント" in output
         assert "95%区間 +100.0〜+100.0ポイント" in output
+
+
+@pytest.mark.parametrize(
+    "option", [["--small"], ["--model", "a.onnx"], ["--weights", "a.pt"]]
+)
+def test_golf_rejects_other_models(
+    monkeypatch: pytest.MonkeyPatch, option: list[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["evaluate.py", "--golf", *option])
+    with pytest.raises(SystemExit) as exc:
+        evaluate.main()
+    assert exc.value.code == 2
