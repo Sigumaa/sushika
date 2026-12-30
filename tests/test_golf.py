@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 from golf import encode, quantize
-from sushi_cnn import SushiCNN, load, scores
+from sushi_cnn import SushiCNN, load, read, scores
 
 
 @pytest.mark.parametrize("depth,stride", [(6, 1), (8, 2)])
@@ -61,3 +61,35 @@ def test_zero_and_invalid_quantization() -> None:
     assert not q.any() and scale.isfinite().all()
     with pytest.raises(ValueError):
         quantize(w, 9)
+
+
+@pytest.mark.parametrize("bits", [2, 3, 4, 8])
+def test_exact_kernel_bytes(tmp_path: Path, bits: int) -> None:
+    model, cut = load("compact/student.pt")
+    source = tmp_path / "packed.py"
+    source.write_bytes(encode(model, cut, bits))
+    raw = runpy.run_path(str(source))["d"]
+    expected = b"".join(
+        quantize(w.detach(), bits)[0].numpy().tobytes()
+        for w in model.parameters()
+        if w.ndim == 4
+    )
+    assert raw[-len(expected) :] == expected
+
+
+def test_published_classifier() -> None:
+    torch.set_num_threads(2)
+    predict = runpy.run_path("sushi.py")["sushi"]
+    images = [
+        read(Path("samples") / name, 192)
+        for name in ("Sushi_edokyo.jpg", "Ramen_fuku.jpg", "sashimi.jpg")
+    ]
+    x = torch.from_numpy(np.stack(images)).permute(0, 3, 1, 2).float() / 255
+    values, labels = predict(x)
+    # 公開版は最初の握りをわずかに負と判定する。投稿用デモと一致させる。
+    torch.testing.assert_close(
+        values, torch.tensor([-0.0439, -3.2994, -0.8778]), atol=0.001, rtol=0
+    )
+    assert labels.tolist() == [False, False, False]
+    assert torch.equal(labels, values > 0)
+    torch.testing.assert_close(predict(x[0])[0], values[:1], atol=1e-4, rtol=1e-4)

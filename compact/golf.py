@@ -2,7 +2,6 @@
 
 import argparse
 import base64
-import lzma
 from pathlib import Path
 
 import torch
@@ -25,6 +24,41 @@ def quantize(weight: Tensor, bits: int) -> tuple[Tensor, Tensor]:
     return q.to(torch.int8).view_as(weight), scale.flatten()
 
 
+def pack(kernels: Tensor, limit: int, first: int) -> str:
+    """左と上の和の符号で分布を切り替える。初層は枝刈りしないので分ける。"""
+    weights = kernels.tolist()
+    counts: dict[tuple[bool, bool, bool], list[int]] = {}
+    intervals = [(0, 5)]
+    width = 92**5
+    for i, value in enumerate(weights):
+        j = i % 9
+        left = weights[i - 1] if j % 3 else 0
+        above = weights[i - 3] if j >= 3 else 0
+        total = (left + above) % 256
+        context = (total == 0, total > 127, i < first)
+        row = counts.setdefault(context, [1] * (2 * limit + 1))
+        step = width // sum(row)
+        index = value + limit
+        width = step * row[index]
+        digits = 0
+        while width < 92**4:
+            width *= 92
+            digits += 1
+        intervals.append((step * sum(row[:index]), digits))
+        row[index] += 4
+
+    # 区間を逆順にたどり、桁上がりが確定した下位桁から書き出す。
+    code = 0
+    data = bytearray()
+    # raw文字列でエスケープ不要な # から ~ までの92文字を使う。
+    for offset, digits in reversed(intervals):
+        for _ in range(digits):
+            code, digit = divmod(code, 92)
+            data.append(digit + 35)
+        code += offset
+    return data[::-1].decode("ascii")
+
+
 @torch.no_grad()
 def encode(model: SushiCNN, threshold: float, bits: int) -> bytes:
     """配布時に学習コード、重みファイル、ネットワーク接続を必要としない。"""
@@ -44,22 +78,41 @@ def encode(model: SushiCNN, threshold: float, bits: int) -> bytes:
     affine = torch.cat(params).half()
     if not affine.isfinite().all():
         raise ValueError("正規化係数が半精度の範囲外です")
-    raw = affine.numpy().tobytes() + torch.cat(kernels).numpy().tobytes()
-    data = base64.b85encode(lzma.compress(raw)).decode("ascii")
+    data = base64.b85encode(affine.numpy().tobytes()).decode("ascii")
+    weights = torch.cat(kernels)
+    limit = (1 << (bits - 1)) - 1
+    packed = pack(weights, limit, kernels[0].numel())
     channels = ",".join(map(str, sizes))
-    return f'''from torch import*
-import base64,lzma
-d=bytearray(lzma.decompress(base64.b85decode(b"{data}")))
+    return f'''import base64
+d=bytearray(base64.b85decode(b"{data}"))
+t=iter(br"{packed}#")
+C={{}}
+x=0
+r=92**5
+for _ in range(5):x=x*92+next(t)-35
+for i in range({weights.numel()}):
+ j=i%9
+ h=((d[-1]if j%3 else 0)+(d[-3]if j>2 else 0))%256
+ c=C.setdefault((h==0,h>127,i<{kernels[0].numel()}),[1]*{2 * limit + 1})
+ m=r//sum(c)
+ for v,n in enumerate(c):
+  r=m*n
+  if x<r:break
+  x-=r
+ c[v]+=4
+ d.append(v-{limit}&255)
+ while r<92**4:r*=92;x=x*92+next(t)-35
+from torch import*
 def sushi(X):
  X=X.reshape(-1,3,{model.size},{model.size})
- X=(X-X.mean((2,3),True)*.7-.15)*4
+ X=(X-X.mean((2,3),0<1)*.7-.15)*4
  X=cat((X,X.flip(3),X.mT,X.mT.flip(3)))
  a=frombuffer(d,dtype=half,count={affine.numel()}).to(X)
  w=frombuffer(d,dtype=int8,offset={2 * affine.numel()}).to(X)
  for i,n in enumerate(({channels})):
   k=n*X.size(1)*9
-  X=conv2d(X,w[:k].view(n,-1,3,3),None,1 if i else {model.first_stride},1)
-  if i==1 or i and i%2==0:X=max_pool2d(X,2)
+  X=conv2d(X,w[:k].view(n,-1,3,3),None,{("1" if model.first_stride == 1 else "1+(i==0)")},1)
+  if i in(1,2,4,6):X=max_pool2d(X,2)
   X=X*a[:n,None,None]+a[n:2*n,None,None]
   X*=X.sigmoid()
   w,a=w[k:],a[2*n:]
@@ -72,9 +125,12 @@ if __name__ == "__main__":
     parser.add_argument("weights", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--bits", type=int, required=True)
+    parser.add_argument(
+        "--threshold", type=float, help="量子化後に検証用画像で選んだしきい値"
+    )
     args = parser.parse_args()
     torch.set_num_threads(2)
     net, cut = load(args.weights)
-    source = encode(net, cut, args.bits)
+    source = encode(net, cut if args.threshold is None else args.threshold, args.bits)
     args.output.write_bytes(source)
     print(args.output, len(source), "B")
