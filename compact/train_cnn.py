@@ -86,6 +86,9 @@ def main():
     ap.add_argument("dataset")
     ap.add_argument("--width", type=int, choices=(1, 2), default=1)
     ap.add_argument("--depth", type=int, choices=(6, 8), default=6)
+    ap.add_argument(
+        "--share-tail", action="store_true", help="8層版の第6〜8層で畳み込みを共有"
+    )
     ap.add_argument("--seed", type=int, default=427)
     ap.add_argument("--steps", type=int, default=3600)
     ap.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
@@ -105,7 +108,12 @@ def main():
     val_x = x[dev]
     val_y = data["y"][dev].astype(bool)
     m = (
-        SushiCNN(size=x.shape[-1], width=args.width, depth=args.depth)
+        SushiCNN(
+            size=x.shape[-1],
+            width=args.width,
+            depth=args.depth,
+            share_tail=args.share_tail,
+        )
         .to(args.device)
         .to(memory_format=torch.channels_last)
     )
@@ -151,6 +159,7 @@ def main():
                         "size": m.size,
                         "width": m.width,
                         "depth": m.depth,
+                        "share_tail": m.share_tail,
                         **metrics,
                     },
                     args.out,

@@ -13,50 +13,12 @@ from torch.nn import functional as F
 from train_cnn import augment, validate
 
 
-def main() -> None:
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("dataset", type=Path, help="prepare_cnn.py の出力")
-    cli.add_argument(
-        "teacher", nargs="?", type=Path, help="省略時は正解ラベルだけで学習"
-    )
-    cli.add_argument("--seed", type=int, default=803)
-    cli.add_argument(
-        "--prune",
-        type=int,
-        choices=range(1, 100),
-        metavar="PERCENT",
-        help="第2層以降の畳み込み重みを指定割合まで段階的にゼロにする",
-    )
-    cli.add_argument(
-        "--bits", type=int, choices=range(2, 9), help="量子化した畳み込みで追加学習"
-    )
-    cli.add_argument("--first-stride", type=int, choices=(1, 2))
-    cli.add_argument(
-        "--keep-quarter", action="store_true", help="4バッチに1回は再補間を省く"
-    )
-    cli.add_argument("--initial", type=Path, default=Path("sushi_cnn.pt"))
-    cli.add_argument("--steps", type=int, default=2800)
-    cli.add_argument("--out", type=Path, default=Path("student.pt"))
-    cli.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
-    args = cli.parse_args()
-    print(args, flush=True)
-    torch.set_num_threads(2)
-    model, _ = load(args.initial, first_stride=args.first_stride)
-    model = model.train().to(args.device).to(memory_format=torch.channels_last)
-    ema = copy.deepcopy(model).eval().requires_grad_(False)
-    # 更新対象は丸める前の重み。訓練中の量子化幅を初期値から固定する。
-    scales = {}
-    if args.bits:
-        limit = 2 ** (args.bits - 1) - 1
-        for name, param in model.named_parameters():
-            if param.ndim == 4:
-                _, scale = quantize(param.detach(), args.bits)
-                scales[name] = scale[:, None, None, None]
-    torch.manual_seed(args.seed)
-    d = np.load(args.dataset)
+def load_examples(dataset: Path, teacher: Path | None, device: str):
+    """学習用インデックス、検証用画像、パスと分割を照合した教師の予測を返す。"""
+    d = np.load(dataset)
     x = torch.from_numpy(d["x"]).permute(0, 3, 1, 2).float() / 255
     y = torch.from_numpy(d["y"]).float()
-    x, y = x.to(args.device), y.to(args.device)
+    x, y = x.to(device), y.to(device)
     fold = d["fold"]
     use = (fold == "fit") | (fold == "hardfit")
     is_sushi = d["y"] == 1
@@ -68,8 +30,8 @@ def main() -> None:
     dev_y = is_sushi[fold == "dev"]
     print("train", len(pos), len(neg), len(sashimi), flush=True)
     target = None
-    if args.teacher:
-        labels = np.load(args.teacher)
+    if teacher:
+        labels = np.load(teacher)
         lookup = {s: i for i, s in enumerate(labels["paths"])}
         names = d["names"]
         if (
@@ -90,8 +52,61 @@ def main() -> None:
         t = torch.tensor(
             (raw - lower) * (5 / (upper - lower)) - 2.5, dtype=torch.float32
         )
-        target = torch.sigmoid(t.clamp(-6, 6) / 1.6).to(args.device)
+        target = torch.sigmoid(t.clamp(-6, 6) / 1.6).to(device)
         print("teacher", lower, upper, flush=True)
+    return x, y, pos, neg, sashimi, val, dev_y, target
+
+
+def main() -> None:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("dataset", type=Path, help="prepare_cnn.py の出力")
+    cli.add_argument(
+        "teacher", nargs="?", type=Path, help="省略時は正解ラベルだけで学習"
+    )
+    cli.add_argument("--seed", type=int, default=803)
+    cli.add_argument(
+        "--prune",
+        type=int,
+        choices=range(1, 100),
+        metavar="PERCENT",
+        help="第2層以降の畳み込み重みを指定割合まで段階的にゼロにする",
+    )
+    cli.add_argument(
+        "--bits", type=int, choices=range(2, 9), help="量子化した畳み込みで追加学習"
+    )
+    cli.add_argument("--first-stride", type=int, choices=(1, 2))
+    cli.add_argument(
+        "--share-tail",
+        action="store_true",
+        help="8層版の第6層の畳み込みを第7、8層でも使用",
+    )
+    cli.add_argument(
+        "--keep-quarter", action="store_true", help="4バッチに1回は再補間を省く"
+    )
+    cli.add_argument("--initial", type=Path, default=Path("sushi_cnn.pt"))
+    cli.add_argument("--steps", type=int, default=2800)
+    cli.add_argument("--out", type=Path, default=Path("student.pt"))
+    cli.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    args = cli.parse_args()
+    print(args, flush=True)
+    torch.set_num_threads(2)
+    model, _ = load(
+        args.initial, first_stride=args.first_stride, share_tail=args.share_tail
+    )
+    model = model.train().to(args.device).to(memory_format=torch.channels_last)
+    ema = copy.deepcopy(model).eval().requires_grad_(False)
+    # 更新対象は丸める前の重み。訓練中の量子化幅を初期値から固定する。
+    scales = {}
+    if args.bits:
+        limit = 2 ** (args.bits - 1) - 1
+        for name, param in model.named_parameters():
+            if param.ndim == 4:
+                _, scale = quantize(param.detach(), args.bits)
+                scales[name] = scale[:, None, None, None]
+    torch.manual_seed(args.seed)
+    x, y, pos, neg, sashimi, val, dev_y, target = load_examples(
+        args.dataset, args.teacher, args.device
+    )
     opt = torch.optim.AdamW(model.parameters(), lr=0.0015, weight_decay=0.04)
     schedule = torch.optim.lr_scheduler.OneCycleLR(
         opt, 0.0022, total_steps=args.steps, pct_start=0.09, cycle_momentum=False
@@ -179,6 +194,7 @@ def main() -> None:
                         "first_stride": model.first_stride,
                         "width": model.width,
                         "depth": model.depth,
+                        "share_tail": model.share_tail,
                         "bits": args.bits,
                         "prune": args.prune,
                         **values,

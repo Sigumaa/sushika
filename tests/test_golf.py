@@ -8,13 +8,15 @@ from golf import encode, quantize
 from sushi_cnn import SushiCNN, load, read, scores
 
 
-@pytest.mark.parametrize("depth,stride", [(6, 1), (8, 2)])
+@pytest.mark.parametrize(
+    "depth,stride,share_tail", [(6, 1, False), (8, 2, False), (8, 2, True)]
+)
 def test_export_preserves_pooling_and_threshold(
-    depth: int, stride: int, tmp_path: Path
+    depth: int, stride: int, share_tail: bool, tmp_path: Path
 ) -> None:
     torch.set_num_threads(2)
     torch.manual_seed(11)
-    model = SushiCNN(first_stride=stride, depth=depth).eval()
+    model = SushiCNN(first_stride=stride, depth=depth, share_tail=share_tail).eval()
     with torch.no_grad():
         for layer in model.net:
             if isinstance(layer, torch.nn.Conv2d):
@@ -31,6 +33,9 @@ def test_export_preserves_pooling_and_threshold(
     source = tmp_path / "sushi.py"
     source.write_bytes(encode(model, 0.25, 4))
     state = runpy.run_path(str(source))
+    assert len(state["d"]) == sum(
+        p.numel() * (1 if p.ndim == 4 else 2) for p in model.parameters()
+    )
     s, p = state["sushi"](x)
     torch.testing.assert_close(s, ref, rtol=0.001, atol=1e-4)
     assert torch.equal(p, ref > 0)

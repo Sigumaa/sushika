@@ -62,11 +62,13 @@ def pack(kernels: Tensor, limit: int, first: int) -> str:
 @torch.no_grad()
 def encode(model: SushiCNN, threshold: float, bits: int) -> bytes:
     """配布時に学習コード、重みファイル、ネットワーク接続を必要としない。"""
-    kernels, params, sizes = [], [], []
+    kernels, params = [], []
+    sizes: list[int] = []
     for layer in model.net:
         if isinstance(layer, nn.Conv2d):
-            q, scale = quantize(layer.weight, bits)
-            kernels.append(q.flatten())
+            if not model.share_tail or len(sizes) < 6:
+                q, scale = quantize(layer.weight, bits)
+                kernels.append(q.flatten())
             sizes.append(layer.out_channels)
         elif isinstance(layer, nn.BatchNorm2d):
             # BNの符号が負でもよいように、倍率はmaxpoolの後で掛ける。
@@ -115,7 +117,7 @@ def sushi(X):
   if i in(1,2,4,6):X=max_pool2d(X,2)
   X=X*a[:n,None,None]+a[n:2*n,None,None]
   X*=X.sigmoid()
-  w,a=w[k:],a[2*n:]
+  w,a=w[{("k*(i<5)" if model.share_tail else "k")}:],a[2*n:]
  s=(X.mean((2,3))@a[:-1]).view(4,-1).mean(0)+a[-1]
  return s,s>0'''.encode("ascii")
 

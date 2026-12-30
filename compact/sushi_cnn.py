@@ -15,7 +15,12 @@ class SushiCNN(nn.Module):
     """最初の縮小、幅、畳み込みの層数を指定する。"""
 
     def __init__(
-        self, size: int = 64, first_stride: int = 2, width: int = 1, depth: int = 6
+        self,
+        size: int = 64,
+        first_stride: int = 2,
+        width: int = 1,
+        depth: int = 6,
+        share_tail: bool = False,
     ) -> None:
         super().__init__()
         if depth not in (6, 8):
@@ -50,6 +55,17 @@ class SushiCNN(nn.Module):
             ]
         )
         self.net = nn.Sequential(*modules)
+        self.share_tail = False
+        if share_tail:
+            self.tie_tail()
+
+    def tie_tail(self) -> None:
+        """後段3層のうち第6層の畳み込みだけを再利用し、各層のBNは残す。"""
+        if self.depth != 8:
+            raise ValueError("重みの共有には8層が必要です")
+        conv = [i for i, layer in enumerate(self.net) if isinstance(layer, nn.Conv2d)]
+        self.net[conv[6]] = self.net[conv[7]] = self.net[conv[5]]
+        self.share_tail = True
 
     def forward(self, x):
         x = (x - x.mean((2, 3), keepdim=True) * 0.7 - 0.15) * 4
@@ -63,7 +79,10 @@ def read(path: str | Path, size: int = 64) -> np.ndarray:
 
 
 def load(
-    path: str | Path = DEFAULT, *, first_stride: int | None = None
+    path: str | Path = DEFAULT,
+    *,
+    first_stride: int | None = None,
+    share_tail: bool = False,
 ) -> tuple[SushiCNN, float]:
     ck = torch.load(path, map_location="cpu", weights_only=True)
     # 配布版のチェックポイントは入力64、最初のstride 2で固定。
@@ -74,6 +93,8 @@ def load(
         ck.get("depth", 6),
     )
     model.load_state_dict(ck["state"])
+    if share_tail or ck.get("share_tail", False):
+        model.tie_tail()
     return model.eval(), ck["threshold"]
 
 

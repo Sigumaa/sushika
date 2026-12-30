@@ -83,9 +83,9 @@ def test_benchmark_reports_both_views(capsys: pytest.CaptureFixture[str]) -> Non
     assert output.count("BA 50.0000%") == 2
 
 
-@pytest.mark.parametrize("depth", [6, 8])
+@pytest.mark.parametrize("depth,share_tail", [(6, False), (8, False), (8, True)])
 def test_wide_base_and_distillation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int, share_tail: bool
 ) -> None:
     rng = np.random.default_rng(2)
     train = tmp_path / "train.npz"
@@ -117,7 +117,9 @@ def test_wide_base_and_distillation(
     monkeypatch.setattr(sys, "argv", [*args, "3"])
     with pytest.raises(SystemExit):
         train_cnn.main()
-    monkeypatch.setattr(sys, "argv", [*args, "2"])
+    monkeypatch.setattr(
+        sys, "argv", [*args, "2", *(["--share-tail"] if share_tail else [])]
+    )
     train_cnn.main()
     monkeypatch.setattr(
         sys,
@@ -131,6 +133,7 @@ def test_wide_base_and_distillation(
             str(out),
             "--steps",
             "2",
+            *(["--prune", "90", "--bits", "6"] if share_tail else []),
         ],
     )
     distill.main()
@@ -138,7 +141,23 @@ def test_wide_base_and_distillation(
         model, threshold = load(checkpoint)
         assert model.width == 2
         assert model.depth == depth
-        assert sum(isinstance(m, torch.nn.Conv2d) for m in model.net) == depth
+        assert model.share_tail == share_tail
+        convs = [m for m in model.net if isinstance(m, torch.nn.Conv2d)]
+        assert len(convs) == depth
+        assert len(set(convs)) == depth - (2 if share_tail else 0)
+        assert (
+            len({m for m in model.net if isinstance(m, torch.nn.BatchNorm2d)}) == depth
+        )
+        if share_tail:
+            assert convs[5] is convs[6] is convs[7]
+            if checkpoint == out:
+                w = convs[5].weight
+                assert torch.count_nonzero(w) <= round(w.numel() * 0.1)
+        elif depth == 8:
+            shared, _ = load(checkpoint, share_tail=True)
+            tail = [m for m in shared.net if isinstance(m, torch.nn.Conv2d)][5:]
+            assert tail[0] is tail[1] is tail[2]
+            torch.testing.assert_close(tail[0].weight, convs[5].weight)
         assert next(model.parameters()).shape == (32, 3, 3, 3)
         assert np.isfinite(threshold)
 
@@ -146,3 +165,5 @@ def test_wide_base_and_distillation(
 def test_unsupported_depth() -> None:
     with pytest.raises(ValueError, match="層数"):
         SushiCNN(depth=7)
+    with pytest.raises(ValueError, match="8層"):
+        SushiCNN(depth=6, share_tail=True)
