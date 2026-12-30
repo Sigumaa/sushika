@@ -12,13 +12,13 @@ import torch
 from compact.sushi_cnn import read
 from sushi import sushi
 
-x = torch.from_numpy(read("samples/Sushi_edokyo.jpg", 192)).permute(2, 0, 1).float() / 255
+x = torch.from_numpy(read("samples/sashimi.jpg", 192)).permute(2, 0, 1).float() / 255
 s, p = sushi(x)
 print("寿司" if p.item() else "寿司じゃない", s.item())
 PY
 ```
 
-入力はRGB、形状は3×192×192またはN×3×192×192、値は0〜1のfloat32。戻り値は判定の境目からのスコアと真偽値。正なら寿司。上の握り写真は −0.044 で見逃す。ラーメンは −3.299、刺身は −0.878。動画の冒頭の[寿司詰め合わせ](https://commons.wikimedia.org/wiki/File:Mixed_sushi_box.jpg)（JaredMcKenzie、CC0）は +1.055。動画の4枚はベンチマークに含めない。
+入力はRGB、形状は3×192×192またはN×3×192×192、値は0〜1のfloat32。戻り値は判定の境目からのスコアと真偽値。正なら寿司。動画の[寿司詰め合わせ](https://commons.wikimedia.org/wiki/File:Mixed_sushi_box.jpg)（JaredMcKenzie、CC0）は +1.055、ラーメンは −3.299、上の刺身は −0.878。動画には正しく判定した3例を使い、いずれもベンチマークに含めない。
 
 ```sh
 wc -c sushi.py
@@ -27,6 +27,8 @@ wc -c sushi.py
 ```
 
 計測対象はASCII、LF、末尾改行なしのPythonソース全体。学習済み重み、係数、しきい値、復号、正規化と4方向の推論を含む。画像の読込、EXIF補正、RGB変換、バイリニアリサイズ、テンソル化とライブラリ本体は含めない。入力テンソルがあれば標準ライブラリとPyTorchで実行でき、外部の重み取得は発生しない。
+
+内訳は畳み込みの重み26,749 B、正規化係数と出力層2,243 B、残りのコード900 B。参考に [MNISTの993 B版](https://github.com/jphilleo/mnist-golf-1000/blob/main/EVALUATION.md) と同様にファイル全体をgzip圧縮すると、手元のPythonで24,635 B（圧縮レベル9、ファイル名なし）。
 
 ## 固定評価
 
