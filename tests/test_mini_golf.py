@@ -1,4 +1,4 @@
-"""387バイト版と同じ重みと判定を保つ短縮版のテスト。"""
+"""短縮版の重みと推論を確認する。"""
 
 import runpy
 from pathlib import Path
@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import torch
 from sushi_cnn import read
+from verify349 import comparison
 
 
 def weights(path: Path, tmp_path: Path) -> torch.Tensor:
@@ -35,3 +36,34 @@ def test_mini_golf(size: int, tmp_path: Path) -> None:
             assert torch.equal(out["X"], ref["X"])
         else:
             torch.testing.assert_close(out["X"], ref["X"], rtol=1e-5, atol=1e-5)
+
+
+def test_349_encoding(tmp_path: Path) -> None:
+    current = Path("sushi349.py")
+    source = current.read_bytes()
+    assert len(source) == 349
+    assert source.isascii() and not source.endswith(b"\n")
+    expected = weights(Path("sushi378.py"), tmp_path)
+    expected[:, 6:] = expected[:, 6:].flip(-1)
+    expected[1, 1, 0, 1] -= 1
+    expected[4, 2, 0, 0] += 1
+    actual = weights(current, tmp_path)
+    assert torch.equal(actual, expected)
+    prior = comparison(source)
+    assert sum(a != b for a, b in zip(source, prior, strict=True)) == 2
+    candidate = tmp_path / "candidate.py"
+    candidate.write_bytes(prior)
+    assert (actual != weights(candidate, tmp_path)).sum().item() == 2
+
+
+@pytest.mark.parametrize(
+    ("filename", "sushi"),
+    [("Sushi_edokyo.jpg", True), ("Ramen_fuku.jpg", False), ("sashimi.jpg", False)],
+)
+def test_349_samples(filename: str, sushi: bool) -> None:
+    rgb = torch.from_numpy(read(Path("samples") / filename, 192))
+    x = rgb[None].permute(0, 3, 1, 2).float() / 255 * 4 - 2
+    out = runpy.run_path("sushi349.py", init_globals={"X": x})
+    assert out["X"].shape[:2] == (2, 6)
+    assert out["p"].item() is sushi
+    assert (out["X"][:, :2].sum() > 0).item() is sushi
