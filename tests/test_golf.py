@@ -195,7 +195,7 @@ def test_shared_freeze(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "length,size,detects_nigiri",
-    [(387, 192, True), (974, 224, False), (995, 160, True), (6290, 192, True)],
+    [(386, 192, True), (387, 192, True), (974, 224, False), (995, 160, True), (6290, 192, True)],
 )
 def test_shared_files(length: int, size: int, detects_nigiri: bool) -> None:
     torch.set_num_threads(2)
@@ -247,6 +247,9 @@ def test_mini_matches_release(tmp_path: Path) -> None:
     source = Path("sushi387.py").read_bytes()
     weight = decode_mini_weights(source, tmp_path / "weights.py")
     assert mini.encode(weight, 1, 192, 4, 2, 6) == source
+    golfed = Path("sushi386.py").read_bytes()
+    assert golfed == source.replace(b"X.new([*b\"", b"X.new([b\"", 1)
+    assert decode_mini_weights(golfed, tmp_path / "weights386.py").equal(weight)
 
 
 def test_mini_preserves_trailing_br() -> None:
