@@ -3,10 +3,10 @@
 寿司は `True`。ラーメンは `False`。
 刺身はわりと `True`。
 
-[重み込み387バイトのPython](sushi387.py)で、学習に使っていない写真500枚中420枚正解（84%）。
+[重み込み349バイト](sushi349.py)。固定500枚で84.2%（34候補中最高）。
 
-[<img src="samples/sushi387.png" width="480" alt="寿司か？">](samples/sushi387.mp4)
+[<img src="samples/diff-349.png" width="480" alt="短縮内訳">](samples/sushi349.mp4)
 
-[試す](ROUND04.md) · [他のモデル](MODELS.md)
+[試す](ROUND05.md) · [過去作](MODELS.md)
 
-READMEも387バイト。
+READMEも349バイト。
